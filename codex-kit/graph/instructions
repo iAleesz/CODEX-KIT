@@ -1,0 +1,1 @@
+Antes de explorar muchos archivos en proyectos complejos, usa cxgraph sync y luego cxgraph def, callers o query. Confirma en fuente. Tras cambios estructurales, cxgraph refresh. Solo análisis local.
