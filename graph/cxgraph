@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Local-only Graphify commands with one disposable cache per checkout."""
+from pathlib import Path
+import hashlib, os, subprocess, sys
+
+os.umask(0o077)
+args = sys.argv[1:]
+if not args or args[0] not in ('sync','rebuild','refresh','status','def','callers','affected','path','query','explain'):
+    sys.exit("cxgraph sync|refresh|status|rebuild|def|callers|affected|path|query|explain [argumentos]")
+git = subprocess.run(['git','rev-parse','--show-toplevel'], capture_output=True, text=True)
+root = Path(git.stdout.rstrip('\n')).resolve() if not git.returncode else Path.cwd()
+if root in (Path.home(), Path('/'), Path('/workspace')) and git.returncode:
+    sys.exit('Selecciona la carpeta de un proyecto.')
+anchor = root / '.git' if not git.returncode else root
+key = hashlib.sha256(os.fsencode(root) + str(anchor.stat().st_ino).encode()).hexdigest()
+cache = Path.home()/'.cache/codex-kit/graphs'/key
+graph = cache/'graph.json'
+if args == ['status']:
+    print(graph if graph.is_file() else 'Sin grafo')
+    sys.exit()
+if args == ['refresh'] and not graph.is_file():
+    sys.exit()
+if args[0] in ('sync','refresh','rebuild'):
+    if len(args)!=1:
+        sys.exit('Usa sync, refresh o rebuild sin opciones.')
+    cache.mkdir(parents=True,exist_ok=True)
+    args = ['extract','.','--code-only','--no-cluster'] + (['--force'] if args[0]=='rebuild' else [])
+elif not graph.is_file():
+    sys.exit('Sin grafo. Usa cxgraph sync si resulta útil.')
+elif any(s.startswith(('--graph','--global','--out','--backend')) for s in args):
+    sys.exit('Usa el grafo del proyecto.')
+os.chdir(root)
+exe = Path(__file__).resolve().parent/'venv/bin/graphify'
+env = {k:os.environ[k] for k in ('HOME','LANG','PATH','LC_ALL','TMPDIR') if k in os.environ}
+env.update(GRAPHIFY_OUT=str(cache), GRAPHIFY_NO_AUTO_REFRESH='1', PYTHONNOUSERSITE='1')
+os.execve(exe, [str(exe), *args], env)

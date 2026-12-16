@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""A local, versionable wiki. Only store reviewed, non-sensitive summaries."""
+from pathlib import Path
+import argparse, datetime, os, re, subprocess, sys, tempfile
+
+os.umask(0o077)
+p = argparse.ArgumentParser(description=__doc__)
+sub = p.add_subparsers(dest='cmd', required=True)
+sub.add_parser('list')
+sub.add_parser('find').add_argument('terms', nargs='*')
+sub.add_parser('show').add_argument('topic')
+put = sub.add_parser('put',help='lee Markdown revisado por stdin')
+put.add_argument('topic')
+put.add_argument('source')
+git = subprocess.run(['git','rev-parse','--show-toplevel'], text=True, capture_output=True)
+root = Path(git.stdout.rstrip('\n')).resolve() if not git.returncode else Path.cwd()
+wiki = root/'.codex-wiki'
+a = p.parse_args()
+if wiki.is_symlink() or (wiki.exists() and not wiki.is_dir()):
+    sys.exit('Directorio de memoria inseguro.')
+safe_name = re.compile(r'[a-z0-9][a-z0-9_-]*')
+# Defense in depth only. The writer must review the note first.
+sensitive = re.compile(
+    r'-----BEGIN .*PRIVATE KEY|(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza)[\w-]{10,}'
+    r'|(?:password|passwd|contraseña|token|secret|api[_ -]?key|credential|authorization)\s*[:=]'
+    r'|bearer\s+\S+|://[^/\s]+:[^/\s]+@|[\w.+-]+@[\w.-]+\.\w+|\b[\w+/=-]{48,}\b',re.I)
+
+def read(path):
+    if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
+        sys.exit('Página inexistente o no segura.')
+    text = path.read_text()
+    if sensitive.search(text):
+        sys.exit('Posibles datos sensibles. Revisa la página sin exponer su contenido.')
+    return text
+
+if a.cmd in ('list','find'):
+    for page in sorted(wiki.glob('*.md')):
+        if not safe_name.fullmatch(page.stem) or page.is_symlink() or not page.is_file():
+            continue
+        if a.cmd=='list':
+            print(page.stem)
+            continue
+        terms = [t.casefold() for t in a.terms if t.strip()]
+        if page.stem!='estado' and not terms:
+            continue
+        lines = read(page).splitlines()
+        if page.stem=='estado' or any(t in page.stem for t in terms):
+            print('\n'.join(lines))
+        else:
+            for i,line in enumerate(lines,1):
+                if any(t in line.casefold() for t in terms):
+                    print(f'{page.stem}:{i} {line}')
+    sys.exit()
+
+if not safe_name.fullmatch(a.topic) or sensitive.search(a.topic):
+    sys.exit('Tema inválido. Usa minúsculas ASCII, dígitos, - o _.')
+page = wiki/(a.topic+'.md')
+if a.cmd=='show':
+    print(read(page),end='')
+    sys.exit()
+if git.returncode and root in (Path.home(),Path('/workspace'),Path('/')):
+    sys.exit('Selecciona una carpeta de proyecto.')
+body = sys.stdin.read().strip()
+if not body or not a.source.strip() or '\n' in a.source or sensitive.search(body+'\n'+a.source):
+    sys.exit('Texto vacío o posible dato sensible. No se ha guardado.')
+wiki.mkdir(exist_ok=True)
+if page.is_symlink():
+    sys.exit('Enlace rechazado.')
+note = f'Fuente — {a.source}\n\n{body}\n'
+if page.exists():
+    old = read(page)
+    if not old.startswith(f'# {a.topic}\n\n<!-- cxwiki '):
+        sys.exit('La página existente no pertenece a cxwiki.')
+    if old.split('\n',3)[-1]==note:
+        print('Sin cambios')
+        sys.exit()
+rev = subprocess.run(['git','rev-parse','--short','HEAD'],cwd=root,text=True,capture_output=True)
+base = rev.stdout.strip() if not rev.returncode else 'sin-commit'
+date = datetime.datetime.now(datetime.timezone.utc).date()
+with tempfile.NamedTemporaryFile(mode='w',dir=wiki,delete=False) as f:
+    f.write(f'# {a.topic}\n\n<!-- cxwiki {date} base {base} -->\n{note}')
+os.replace(f.name,page)
+print(page.relative_to(root))
