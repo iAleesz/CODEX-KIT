@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Local-only Graphify commands with one disposable cache per checkout."""
 from pathlib import Path
-import hashlib, os, subprocess, sys
+import hashlib, os, stat, subprocess, sys
 
 os.umask(0o077)
 args = sys.argv[1:]
@@ -13,7 +13,29 @@ if root in (Path.home(), Path('/'), Path('/workspace')) and git.returncode:
     sys.exit('Selecciona la carpeta de un proyecto.')
 anchor = root / '.git' if not git.returncode else root
 key = hashlib.sha256(os.fsencode(root) + str(anchor.stat().st_ino).encode()).hexdigest()
-cache = Path.home()/'.cache/codex-kit/graphs'/key
+
+def cache_for_checkout(key):
+    preferred = Path.home()/'.cache/codex-kit/graphs'/key
+    # Use the same path for queries and extraction without creating files on status.
+    parent = preferred
+    while not parent.exists() and parent != parent.parent:
+        parent = parent.parent
+    if os.access(parent,os.W_OK|os.X_OK):
+        return preferred
+    scratch = Path('/workspace/scratch')
+    if not scratch.is_dir():
+        return preferred
+    private = scratch/f'.codex-kit-{os.getuid()}'
+    try:
+        info = private.lstat()
+    except FileNotFoundError:
+        pass  # Only extraction creates the directory, with umask 077.
+    else:
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            sys.exit('La caché de Cloud requiere una carpeta privada del usuario.')
+    return private/'graphs'/key
+
+cache = cache_for_checkout(key)
 graph = cache/'graph.json'
 if args == ['status']:
     print(graph if graph.is_file() else 'Sin grafo')

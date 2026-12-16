@@ -4,8 +4,8 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 import os, subprocess, shutil, json, collections
 
-def run(root,*cmd,data=None,fail=False):
-    r = subprocess.run(cmd, cwd=root, input=data, text=True, capture_output=True,timeout=90)
+def run(root,*cmd,data=None,fail=False,env=None):
+    r = subprocess.run(cmd, cwd=root, input=data, text=True, capture_output=True,timeout=90,env=env)
     if bool(r.returncode) != fail:
         raise AssertionError((cmd,r.stdout,r.stderr))
     return r.stdout+r.stderr
@@ -39,6 +39,31 @@ def bench(a,mode):
     print(mode,round(perf_counter()-t,3),'s',*(line for line in report.splitlines() if 'unchanged' in line or 'AST extraction on' in line))
     return report
 
+scratch = Path('/workspace/scratch')
+cloud_graphs = scratch/f'.codex-kit-{os.getuid()}'/'graphs'
+
+def check_readonly_cache(project,home):
+    if not os.access(scratch,os.W_OK|os.X_OK):
+        return
+    cache = home/'.cache'
+    cache.mkdir(parents=True,mode=0o500)
+    if os.access(cache,os.W_OK):
+        return  # Privileged users can bypass directory mode bits.
+    def graph(*args):
+        return run(project,'cxgraph',*args,env=dict(os.environ,HOME=str(home)))
+    assert not graph('refresh') and graph('status').strip()=='Sin grafo'
+    graph('sync')
+    path = Path(graph('status').strip())
+    assert path.parent.parent==cloud_graphs and path.is_file()
+    assert not cloud_graphs.parent.stat().st_mode & 0o077
+    try:
+        assert 'price.py:1' in graph('def','net_price')
+        stamp = path.stat().st_mtime_ns
+        assert '2 unchanged' in graph('refresh') and path.stat().st_mtime_ns==stamp
+        print('Graphify OK. Caché alternativa con ~/.cache de solo lectura.')
+    finally:
+        shutil.rmtree(path.parent)
+
 with TemporaryDirectory(dir=Path.cwd()) as temp:
     a,b,c = [Path(temp)/n for n in ['uno','dos','clon']]
     for repo in (a,b):
@@ -71,6 +96,7 @@ with TemporaryDirectory(dir=Path.cwd()) as temp:
     run(a,'git','-c','user.name=Fixture','-c','user.email=test@example.org','commit','-qm','fixture')
     run(b,'git','clone','-q',str(a),str(c))
     assert 'céntimos' in run(c,'cxwiki','find','precios')
+    check_readonly_cache(c,Path(temp)/'home')
     if shutil.which('codex'):
         discovery(c)
     print('Wiki OK. Clon local, aislamiento, filtro, deduplicación y rutas.')
@@ -97,5 +123,5 @@ with TemporaryDirectory(dir=Path.cwd()) as temp:
     assert ga!=gb and 'unrelated' not in ga.read_text() and 'net_price' not in gb.read_text()
     print('Graphify OK. Aislamiento, consultas, modificación y eliminación.')
     for cache in (ga.parent,gb.parent):
-        if cache.parent==Path.home()/'.cache/codex-kit/graphs':
+        if cache.parent in (Path.home()/'.cache/codex-kit/graphs',cloud_graphs):
             shutil.rmtree(cache)
