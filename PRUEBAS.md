@@ -14,3 +14,15 @@ Conteo local con tiktoken 0.14.0 y o200k_base. En el ejemplo sintético de verif
 El texto de los mensajes de entrada de una sesión CLI mínima pasó de 4.175 a 5.148 tokens en una comparación con la misma solicitud y hogares de prueba limpios. La diferencia de 973 incluye reglas y descripciones visibles. La primera configuración del kit daba unos 5.319. Se acortaron reglas y se reservó la carga completa de Ponytail para peticiones explícitas. Una búsqueda pequeña por sí sola no compensa ese coste. No se midieron tokens facturados, caché del proveedor, créditos ni cuota. No hay base para afirmar un ahorro neto general.
 
 Las pruebas verifican el ordenador actual, procesos nuevos y un clon local. No se publicó una plantilla, no se probó otro chat Cloud independiente ni se vinculó un repositorio del usuario. La lectura y actualización por parte del agente dependen de que el cliente entregue las instrucciones y de que el agente las siga.
+
+## Verificación con estado de Codex de solo lectura
+
+Desde la raíz del kit instalado, en Linux con Bubblewrap disponible, ejecuta
+
+```sh
+estado="${CODEX_HOME:-$HOME/.codex}"
+bwrap --bind / / --dev /dev --ro-bind "$estado" "$estado" \
+  --ro-bind "$HOME/.cache" "$HOME/.cache" python3 -B . verify
+```
+
+En Cloud, la prueba pasó con ambos directorios montados en solo lectura. Cada proceso de `codex app-server` usó un `CODEX_HOME` temporal independiente y conservó `HOME` para descubrir las 30 skills de usuario. El resultado comprueba el descubrimiento de las skills en una CLI limpia. El catálogo del chat y las preferencias guardadas de la cuenta se verifican por separado.
