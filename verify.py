@@ -11,7 +11,13 @@ def run(root,*cmd,data=None,fail=False,env=None):
     return r.stdout+r.stderr
 
 def discovery(root):
+    # Keep HOME for ~/.agents/skills. Cloud can mount the CLI state read-only.
+    with TemporaryDirectory(dir=root.parent) as state:
+        check_skills(root, state)
+
+def check_skills(root, state):
     server = subprocess.Popen(['codex','app-server'],cwd=root,stdin=subprocess.PIPE,
+                              env=dict(os.environ, CODEX_HOME=state),
                               stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
     def call(method,params,i):
         server.stdin.write(json.dumps(dict(id=i,method=method,params=params))+'\n')
@@ -20,7 +26,7 @@ def discovery(root):
             event = json.loads(line)
             if event.get('id')==i:
                 return event['result']
-        raise RuntimeError('Sin respuesta del servidor Codex')
+        raise RuntimeError(f'Sin respuesta de codex app-server al ejecutar {method}.')
     try:
         call('initialize',{'clientInfo':dict(name='verification',version='1.0')},1)
         server.stdin.write('{"method":"initialized"}\n')
@@ -28,7 +34,7 @@ def discovery(root):
         counts = collections.Counter(s['name'] for s in result['skills'] if s['enabled'])
         expected = {s.parent.name for s in (Path.home()/'.local/share/codex-kit').glob('*/skills/*/SKILL.md')}
         assert len(expected)==30 and all(counts[n]==1 for n in expected), (expected-counts.keys(),result['errors'])
-        print('Codex skills/list:',len(expected),'sin duplicados. Errores:',len(result['errors']))
+        print('Codex CLI con estado temporal:',len(expected),'skills sin duplicados. Errores:',len(result['errors']))
     finally:
         server.terminate()
         server.wait(timeout=5)
